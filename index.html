@@ -65,6 +65,7 @@
 <details>
   <summary>What these questions test</summary>
   <ul>
+    <li><b>Building level ↔ floor plan</b> (the sample's format) – turning a 3D view into a plan (and back), while the plan is shown at any angle. You have to rotate the plan in your head and reject the mirror image, and notice when one room is in the wrong place. Tip: follow the rooms clockwise around one distinctive room; turning keeps that order, flipping reverses it.</li>
     <li><b>Plan views &amp; elevations</b> – projecting a 3D object onto a 2D view from above / front / side, including sides you cannot see (orthographic projection, perspective taking). The trap answers are usually mirror images or rotations of the true view.</li>
     <li><b>Counting cubes</b> – inferring hidden parts of a structure from what is visible, and reasoning about volume.</li>
     <li><b>3D mental rotation</b> – turning an object in your head and telling it apart from its mirror image (it has “handedness”).</li>
@@ -694,10 +695,226 @@ function genFold(hard) {
 }
 
 // ===================================================================
+// Buildings: one level of open-topped rooms (walls 1 cell thick, 4 high)
+// A room is a rectangle of cells {x0,y0,x1,y1}; its edge cells are walls.
+// Neighbouring rooms share a wall line.
+// ===================================================================
+const WALL_H = 4;
+
+function sharedWall(A, B) {
+  const ix0 = Math.max(A.x0, B.x0), ix1 = Math.min(A.x1, B.x1), iy0 = Math.max(A.y0, B.y0), iy1 = Math.min(A.y1, B.y1);
+  if (ix0 === ix1 && iy1 - iy0 >= 3) return { vert: true, x: ix0, a: iy0, b: iy1 };
+  if (iy0 === iy1 && ix1 - ix0 >= 3) return { vert: false, y: iy0, a: ix0, b: ix1 };
+  return null;
+}
+
+function roomsValid(rooms) {
+  for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
+    const A = rooms[i], B = rooms[j];
+    const ix0 = Math.max(A.x0, B.x0), ix1 = Math.min(A.x1, B.x1), iy0 = Math.max(A.y0, B.y0), iy1 = Math.min(A.y1, B.y1);
+    if (ix0 <= ix1 && iy0 <= iy1) { if (ix0 !== ix1 && iy0 !== iy1) return false; }       // overlap must be a shared wall line
+    else if (A.x0 - 1 <= B.x1 && B.x0 <= A.x1 + 1 && A.y0 - 1 <= B.y1 && B.y0 <= A.y1 + 1) return false; // no double-thick walls
+  }
+  const seen = new Set([0]), q = [0];
+  while (q.length) { const i = q.pop(); rooms.forEach((R, j) => { if (!seen.has(j) && sharedWall(rooms[i], R)) { seen.add(j); q.push(j); } }); }
+  return seen.size === rooms.length;
+}
+
+function normRooms(rooms) {
+  const mx = Math.min(...rooms.map(r => r.x0)), my = Math.min(...rooms.map(r => r.y0));
+  return rooms.map(r => ({ x0: r.x0 - mx, x1: r.x1 - mx, y0: r.y0 - my, y1: r.y1 - my }));
+}
+const roomsW = R => Math.max(...R.map(r => r.x1)) + 1, roomsD = R => Math.max(...R.map(r => r.y1)) + 1;
+const rotRooms = R => { const D = roomsD(R); return R.map(r => ({ x0: D - 1 - r.y1, x1: D - 1 - r.y0, y0: r.x0, y1: r.x1 })); }; // 90° clockwise
+const flipRooms = R => { const W = roomsW(R); return R.map(r => ({ x0: W - 1 - r.x1, x1: W - 1 - r.x0, y0: r.y0, y1: r.y1 })); };
+const turnRooms = (R, k) => { for (let i = 0; i < k; i++) R = rotRooms(R); return R; };
+
+function genLayout(n, maxSpan) {
+  const size = () => 5 + rnd(5); // 4–8 cells inside
+  let rooms = [{ x0: 0, y0: 0, x1: size(), y1: size() }];
+  for (let g = 0; rooms.length < n && g < 600; g++) {
+    if (Math.random() < 0.25) { // put a partition across a long room
+      const i = rnd(rooms.length), R = rooms[i], w = R.x1 - R.x0, h = R.y1 - R.y0;
+      let parts = null;
+      if (w >= h && w >= 7) { const s = R.x0 + 3 + rnd(w - 5); parts = [{ ...R, x1: s }, { ...R, x0: s }]; }
+      else if (h >= 7) { const s = R.y0 + 3 + rnd(h - 5); parts = [{ ...R, y1: s }, { ...R, y0: s }]; }
+      if (parts) { const next = rooms.slice(); next.splice(i, 1, ...parts); if (roomsValid(next)) rooms = next; }
+      continue;
+    }
+    // try a few new rooms and usually keep the one that leaves the building most compact
+    const tries = [];
+    for (let k = 0; k < 8; k++) {
+      const R = pick(rooms), side = rnd(4), w = size(), h = size(), flush = Math.random() < 0.5;
+      let N;
+      if (side < 2) {
+        const y0 = flush ? pick([R.y0, R.y1 - h]) : R.y0 - h + 3 + rnd(Math.max(1, R.y1 - R.y0 + h - 5));
+        N = side === 0 ? { x0: R.x1, x1: R.x1 + w, y0, y1: y0 + h } : { x0: R.x0 - w, x1: R.x0, y0, y1: y0 + h };
+      } else {
+        const x0 = flush ? pick([R.x0, R.x1 - w]) : R.x0 - w + 3 + rnd(Math.max(1, R.x1 - R.x0 + w - 5));
+        N = side === 2 ? { y0: R.y1, y1: R.y1 + h, x0, x1: x0 + w } : { y0: R.y0 - h, y1: R.y0, x0, x1: x0 + w };
+      }
+      const next = normRooms([...rooms, N]);
+      if (roomsW(next) > maxSpan || roomsD(next) > maxSpan || !roomsValid(next)) continue;
+      tries.push({ next, score: Math.max(roomsW(next), roomsD(next)) + Math.random() * 4 });
+    }
+    if (tries.length) rooms = tries.sort((a, b) => a.score - b.score)[0].next;
+  }
+  return rooms.length === n ? normRooms(rooms) : null;
+}
+
+// grid: 1 = wall, 2 = floor, 0 = outside
+function roomsGrid(R) {
+  const W = roomsW(R), D = roomsD(R), G = Array.from({ length: D }, () => Array(W).fill(0));
+  for (const r of R) for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) {
+    if (x === r.x0 || x === r.x1 || y === r.y0 || y === r.y1) G[y][x] = 1; else if (!G[y][x]) G[y][x] = 2;
+  }
+  return G;
+}
+const wallKey = G => G.map(r => r.map(v => v === 1 ? 1 : 0).join('')).join('/');
+const rotKey = R => [0, 1, 2, 3].map(k => wallKey(roomsGrid(turnRooms(R, k)))).sort()[0]; // same plan however it is turned
+
+function roomDoors(R, G) {
+  const doors = new Set(), at = (x, y) => (G[y] || [])[x];
+  for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) {
+    const s = sharedWall(R[i], R[j]); if (!s || Math.random() < 0.3) continue;
+    const c = [];
+    for (let t = s.a + 2; t <= s.b - 2; t++) {
+      const [x, y] = s.vert ? [s.x, t] : [t, s.y];
+      if (s.vert ? at(x - 1, y) === 2 && at(x + 1, y) === 2 : at(x, y - 1) === 2 && at(x, y + 1) === 2) c.push(x + ',' + y);
+    }
+    if (c.length) doors.add(pick(c));
+  }
+  if (Math.random() < 0.6) { // one outside door
+    const c = [];
+    G.forEach((row, y) => row.forEach((v, x) => {
+      if (v !== 1) return;
+      const h = !at(x - 1, y) && at(x + 1, y) === 2 || !at(x + 1, y) && at(x - 1, y) === 2;
+      const vv = !at(x, y - 1) && at(x, y + 1) === 2 || !at(x, y + 1) && at(x, y - 1) === 2;
+      if (h && at(x, y - 1) === 1 && at(x, y + 1) === 1 || vv && at(x - 1, y) === 1 && at(x + 1, y) === 1) c.push(x + ',' + y);
+    }));
+    if (c.length) doors.add(pick(c));
+  }
+  return doors;
+}
+
+// Isometric line drawing of the walls (voxels, painter's order, edges only where faces fold or end).
+function buildingSVG(R, maxW = 440) {
+  const G = roomsGrid(R), doors = roomDoors(R, G), W = G[0].length, D = G.length, H = WALL_H;
+  const vox = new Set(), list = [];
+  G.forEach((row, y) => row.forEach((v, x) => {
+    if (v !== 1) return;
+    for (let z = 0; z < H; z++) { if (doors.has(x + ',' + y) && z < H - 1) continue; vox.add(x + ',' + y + ',' + z); list.push([x, y, z]); }
+  }));
+  const has = (x, y, z) => vox.has(x + ',' + y + ',' + z);
+  list.sort((a, b) => (a[0] + a[1] + a[2]) - (b[0] + b[1] + b[2]));
+  const s = Math.min(13, maxW / ((W + D) * C30)), pad = 6;
+  const minX = -D * C30, minY = -H;
+  const T = p => f1((p[0] - minX) * s + pad) + ',' + f1((p[1] - minY) * s + pad);
+  const FACES = [
+    { n: [0, 0, 1], fill: '#ffffff', c: (x, y, z) => [[x, y, z + 1], [x + 1, y, z + 1], [x + 1, y + 1, z + 1], [x, y + 1, z + 1]], d: [[0, -1, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0]] },
+    { n: [0, 1, 0], fill: '#e6e6e6', c: (x, y, z) => [[x, y + 1, z], [x + 1, y + 1, z], [x + 1, y + 1, z + 1], [x, y + 1, z + 1]], d: [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]] },
+    { n: [1, 0, 0], fill: '#cccccc', c: (x, y, z) => [[x + 1, y, z], [x + 1, y + 1, z], [x + 1, y + 1, z + 1], [x + 1, y, z + 1]], d: [[0, 0, -1], [0, 1, 0], [0, 0, 1], [0, -1, 0]] },
+  ];
+  let body = '';
+  for (const [x, y, z] of list) {
+    let fills = '', edges = '';
+    for (const F of FACES) {
+      const [nx, ny, nz] = F.n;
+      if (has(x + nx, y + ny, z + nz)) continue;
+      const cs = F.c(x, y, z).map(p => P(...p));
+      fills += `<polygon points="${cs.map(T).join(' ')}" fill="${F.fill}" shape-rendering="crispEdges"/>`;
+      F.d.forEach(([dx, dy, dz], i) => {
+        if (has(x + dx, y + dy, z + dz) && !has(x + dx + nx, y + dy + ny, z + dz + nz)) return; // flat continuation: no line
+        edges += `M${T(cs[i])}L${T(cs[(i + 1) % 4])}`;
+      });
+    }
+    body += fills + (edges ? `<path d="${edges}" stroke="#111" stroke-width="1.1" stroke-linecap="round"/>` : '');
+  }
+  return svg((W * C30 - minX) * s + 2 * pad, ((W + D) / 2 - minY) * s + 2 * pad, body);
+}
+
+// Floor plan: walls as double lines, like an architect's plan.
+function floorPlanSVG(R, maxPx = 170, cap = 7) {
+  const G = roomsGrid(R), W = G[0].length, D = G.length, c = Math.min(cap, maxPx / Math.max(W, D)), pad = 4;
+  const wall = (x, y) => (G[y] || [])[x] === 1;
+  let fill = '', d = '';
+  G.forEach((row, y) => row.forEach((v, x) => {
+    if (v !== 1) return;
+    const X = pad + x * c, Y = pad + y * c;
+    fill += `M${f1(X)} ${f1(Y)}h${f1(c)}v${f1(c)}h${f1(-c)}z`;
+    if (!wall(x, y - 1)) d += `M${f1(X)} ${f1(Y)}h${f1(c)}`;
+    if (!wall(x, y + 1)) d += `M${f1(X)} ${f1(Y + c)}h${f1(c)}`;
+    if (!wall(x - 1, y)) d += `M${f1(X)} ${f1(Y)}v${f1(c)}`;
+    if (!wall(x + 1, y)) d += `M${f1(X + c)} ${f1(Y)}v${f1(c)}`;
+  }));
+  return svg(W * c + 2 * pad, D * c + 2 * pad, `<path d="${fill}" fill="#f1f1f1"/><path d="${d}" stroke="#111" stroke-width="1.2" stroke-linecap="square" fill="none"/>`);
+}
+
+// A believable wrong layout: one room moved, resized, removed, or a partition shifted.
+function mutateRooms(R, hard) {
+  const base = rotKey(R);
+  for (let t = 0; t < 300; t++) {
+    let N = R.map(r => ({ ...r }));
+    const kind = pick(hard ? ['shift', 'shift', 'partition', 'resize'] : ['shift', 'partition', 'resize', 'drop']);
+    const i = rnd(N.length), k = pick(hard ? [-2, -1, 1, 2] : [-3, -2, 2, 3]);
+    if (kind === 'shift') { if (Math.random() < 0.5) { N[i].x0 += k; N[i].x1 += k; } else { N[i].y0 += k; N[i].y1 += k; } }
+    else if (kind === 'resize') { N[i][pick(['x0', 'x1', 'y0', 'y1'])] += k; }
+    else if (kind === 'drop') { if (N.length <= 3) continue; N.splice(i, 1); }
+    else { // move a shared wall line, taking both rooms with it
+      const j = rnd(N.length); if (i === j) continue;
+      const s = sharedWall(N[i], N[j]); if (!s) continue;
+      for (const r of [N[i], N[j]]) {
+        if (s.vert) { if (r.x0 === s.x) r.x0 += k; if (r.x1 === s.x) r.x1 += k; }
+        else { if (r.y0 === s.y) r.y0 += k; if (r.y1 === s.y) r.y1 += k; }
+      }
+    }
+    if (N.some(r => r.x1 - r.x0 < 4 || r.y1 - r.y0 < 4)) continue;
+    N = normRooms(N);
+    if (!roomsValid(N) || rotKey(N) === base) continue;
+    return N;
+  }
+  return null;
+}
+
+function buildingQuestion(hard, reverse) {
+  for (let t = 0; t < 80; t++) {
+    const n = reverse ? (hard ? 5 + rnd(2) : 3 + rnd(2)) : (hard ? 6 + rnd(3) : 4 + rnd(2));
+    const R = genLayout(n, reverse ? 18 : 26); if (!R) continue;
+    const mirror = flipRooms(R);
+    if (rotKey(mirror) === rotKey(R)) continue; // symmetric layouts make the mirror trap pointless
+    const m1 = mutateRooms(R, hard), m2 = mutateRooms(R, hard); if (!m1 || !m2) continue;
+    const cands = [
+      { R: mirror, why: 'is a mirror image of the real plan – no amount of turning makes it match' },
+      { R: m1, why: 'has a room in a different position or size' },
+      Math.random() < 0.5 ? { R: flipRooms(m2), why: 'is a mirror image, and a room is also different' } : { R: m2, why: 'has a room in a different position or size' },
+      { R: flipRooms(m1), why: 'is a mirror image, and a room is also different' },
+    ];
+    const ds = pickDistractors({ R }, cands, c => rotKey(c.R), 3); if (!ds) continue;
+    const show = c => reverse ? buildingSVG(turnRooms(c.R, rnd(4)), 300) : floorPlanSVG(turnRooms(c.R, rnd(4)));
+    const A = assemble({ R }, ds, show);
+    const reasons = A.items.map((it, i) => it.ok ? '' : `${LET[i]} ${it.v.why}.`).filter(Boolean).join(' ');
+    return {
+      ...A,
+      prompt: reverse
+        ? 'The floor plan for a single level of a building is shown below. Which drawing is a view of this level? <span class="hint">(The building may be turned to any angle.)</span>'
+        : 'A view of a single level of a building is shown below. Which one of the following drawings represents the floor plan for this level? <span class="hint">(Plans may be drawn turned to any angle.)</span>',
+      stim: reverse ? floorPlanSVG(R, 230, 12) : buildingSVG(R),
+      explain: `Option <b>${LET[A.answer]}</b> is the same layout, just turned. ${reasons} ` +
+        '<br>Tip: pick one distinctive room (the longest, or a small one tucked in a corner) and note which rooms surround it going clockwise. Turning a plan never changes that clockwise order; a mirror image reverses it.',
+    };
+  }
+  return null;
+}
+const genBuildPlan = hard => buildingQuestion(hard, false);
+const genBuild3d = hard => buildingQuestion(hard, true);
+
+// ===================================================================
 // UI
 // ===================================================================
 const TYPES = {
-  plan:    { name: 'Plan view from a 3D drawing', skill: '3D → 2D projection', gen: genPlan },
+  bplan:   { name: 'Building level → floor plan (like the sample)', skill: '3D → 2D projection · rotation · mirror images', gen: genBuildPlan },
+  b3d:     { name: 'Floor plan → building view', skill: '2D → 3D visualisation · rotation · mirror images', gen: genBuild3d },
+  plan:    { name: 'Cube stacks: plan view', skill: '3D → 2D projection', gen: genPlan },
   elev:    { name: 'Elevations: front / side / back views', skill: 'Orthographic views · perspective taking', gen: genElev },
   count:   { name: 'Counting cubes', skill: 'Hidden structure · volume', gen: genCount },
   rot3:    { name: '3D mental rotation', skill: 'Mental rotation · mirror discrimination', gen: genRot3d },
@@ -765,6 +982,7 @@ document.addEventListener('keydown', e => {
   if (k.length === 1 && i >= 0) choose(i);
   else if ((k === 'enter' || k === 'n') && cur && cur.answered) { e.preventDefault(); newQuestion(); }
 });
+$('type').value = 'bplan';
 newQuestion();
 updateScore();
 </script>
